@@ -3,6 +3,8 @@ import codecs
 import os
 from pathlib import Path
 import subprocess
+import sys
+import shutil
 from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
@@ -69,12 +71,29 @@ def read_parts(path, text_only=False):
                 pass
         with TemporaryDirectory() as folder:
             target = Path(folder) / 'converted.docx'
-            env = dict(os.environ, GW_INPUT=str(path), GW_OUTPUT=str(target))
-            script = Path(__file__).with_name('convert_document.ps1')
-            result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive',
-                                     '-ExecutionPolicy', 'Bypass', '-File', str(script)],
-                                    env=env, creationflags=subprocess.CREATE_NO_WINDOW,
-                                    timeout=90, capture_output=True)
+            if sys.platform == 'darwin':
+                # LibreOffice supports the broadest set of legacy formats.
+                office = shutil.which('libreoffice') or '/Applications/LibreOffice.app/Contents/MacOS/soffice'
+                if Path(office).is_file():
+                    result = subprocess.run([office, '--headless', '--convert-to', 'docx',
+                                             '--outdir', folder, str(path)],
+                                            timeout=90, capture_output=True)
+                    converted = Path(folder) / (path.stem + '.docx')
+                    if converted.is_file():
+                        target = converted
+                elif ext in ('.doc', '.rtf'):
+                    result = subprocess.run(['/usr/bin/textutil', '-convert', 'docx',
+                                             '-output', str(target), str(path)],
+                                            timeout=90, capture_output=True)
+                else:
+                    raise DocumentError('此格式需要安装 LibreOffice，或先将文件另存为 DOCX。')
+            else:
+                env = dict(os.environ, GW_INPUT=str(path), GW_OUTPUT=str(target))
+                script = Path(__file__).with_name('convert_document.ps1')
+                result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive',
+                                         '-ExecutionPolicy', 'Bypass', '-File', str(script)],
+                                        env=env, creationflags=subprocess.CREATE_NO_WINDOW,
+                                        timeout=90, capture_output=True)
             if result.returncode or not target.is_file():
                 raise DocumentError('本机 Word / WPS 未能转换此文件。请确认已安装可打开该格式的办公软件，或将文件另存为未加密的 DOCX。')
             return word_parts(target, text_only)

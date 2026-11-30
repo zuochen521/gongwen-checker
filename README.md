@@ -12,3 +12,15 @@
 ## 本地模型辅助审核
 
 主界面的“本地模型辅助审核”需要在项目目录的 `ollama/` 中准备 Ollama 独立运行组件，并在 `models/` 中准备 `qwen2.5:1.5b` 模型。模型和运行组件不包含在仓库中。程序通过本机 127.0.0.1:11439 调用，模型输出仅供人工复核。首次准备组件和模型需要联网，审核运行可离线进行。
+
+## macOS 版本
+
+在 macOS 上按下方命令构建后，双击 `dist/公文校验系统.app` 启动，应用无需单独安装 Python。构建产物仅针对构建机器的架构，Intel 与 Apple 芯片需分别打包。应用未经过 Apple 公证，首次打开时 macOS 可能提示无法验证开发者；请通过系统设置中的隐私与安全性查看应用的打开选项。
+
+DOCX、TXT 和 Markdown 可直接处理。DOC 和 RTF 使用 macOS 的 textutil 转换；其他旧格式需要安装 LibreOffice，或先另存为 DOCX。安装 LibreOffice 后可用其转换支持的旧格式。模型辅助审核需要自行安装 Ollama 和 `qwen2.5:1.5b` 模型；应用会在本机启动服务，模型未包含在应用包中。DOCX 所需方正字体也需自行安装。
+
+如需重新打包，在带 Tk 的 Python 环境安装 PyInstaller 后执行：
+
+```sh
+pyinstaller --noconfirm --windowed --name 公文校验系统 --osx-bundle-identifier com.gongwen.checker app.py
+```

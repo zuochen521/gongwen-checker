@@ -1,6 +1,6 @@
 from document_input import DocumentError, read_parts
 import json, urllib.request, zipfile, xml.etree.ElementTree as ET
-import os, subprocess, time, pathlib
+import os, subprocess, time, pathlib, shutil, sys
 
 MODEL='qwen2.5:1.5b'
 BASE='http://127.0.0.1:11439'
@@ -12,9 +12,15 @@ def start_server():
     try:
         with opener.open(BASE+'/api/tags',timeout=2): return
     except Exception: pass
-    executable=ROOT/'ollama'/'ollama.exe'
-    if not executable.exists(): raise RuntimeError('本地 Ollama 组件未安装：'+str(executable))
-    env=os.environ.copy(); env['OLLAMA_HOST']='127.0.0.1:11439'; env['OLLAMA_MODELS']=str(ROOT/'models'); env['OLLAMA_NO_CLOUD']='1'
+    if sys.platform == 'darwin':
+        bundled = ROOT / 'ollama' / 'ollama'
+        executable = str(bundled) if bundled.exists() else (shutil.which('ollama') or '/Applications/Ollama.app/Contents/Resources/ollama')
+    else:
+        executable = str(ROOT / 'ollama' / 'ollama.exe')
+    if not pathlib.Path(executable).is_file():
+        raise RuntimeError('未找到本地 Ollama 组件，请安装 Ollama 并准备 qwen2.5:1.5b 模型。')
+    env=os.environ.copy(); env['OLLAMA_HOST']='127.0.0.1:11439'; env['OLLAMA_NO_CLOUD']='1'
+    if (ROOT / 'models').is_dir(): env['OLLAMA_MODELS']=str(ROOT / 'models')
     subprocess.Popen([str(executable),'serve'],env=env,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     for _ in range(40):
         time.sleep(.5)
