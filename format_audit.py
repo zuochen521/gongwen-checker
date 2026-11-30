@@ -54,7 +54,7 @@ def effective(layers, element, attr, theme=None):
 
 def audit_runs(p, boundary, font, size, styles, location):
     issues = []
-    for run, expected in formatted_runs(p, boundary, font):
+    for run, expected, body in formatted_runs(p, boundary, font):
         text = ''.join(t.text or '' for t in run.iter(q('t'))).strip()
         if not text:
             continue
@@ -64,7 +64,7 @@ def audit_runs(p, boundary, font, size, styles, location):
             channels.append(('eastAsia', 'eastAsiaTheme'))
         if any(ord(c) <= 127 for c in text):
             channels.append(('ascii', 'asciiTheme'))
-        label = location + ('（冒号后正文）' if boundary and expected != font else '')
+        label = location + ('（冒号后正文）' if body else '')
         for attr, theme in channels:
             actual = effective(layers, 'rFonts', attr, theme)
             if actual != expected:
@@ -73,11 +73,56 @@ def audit_runs(p, boundary, font, size, styles, location):
         if actual != str(size):
             display = f'{int(actual)/2:g} 磅' if actual.isdecimal() else actual
             issues.append(f'{label}：字号为{display}，应为{size/2:g} 磅。')
-        if boundary and expected != font:
+        if body:
             bold = next((b for layer in reversed(layers) if (b := layer.find(q('b'))) is not None), None)
             if bold is not None and bold.get(q('val'), '1') not in ('0','false','off'):
                 issues.append(f'{label}：正文不应沿用标题加粗。')
     return list(dict.fromkeys(issues))
+
+
+def is_salutation(text):
+    if not text.endswith(('：', ':')):
+        return False
+    name = text[:-1].strip()
+    return bool(re.fullmatch(r'(?:尊敬的|敬爱的|亲爱的|各位|各(?!项|类)).{1,100}', name)
+                or re.fullmatch(r'[\w、，和及]{1,100}(?:同志们?|领导|老师|先生|女士|同事们|同学们|人民政府|办公室|委员会|教育局|管理局|部门|单位)', name)) and not re.search(r'如下|事项|要求如下|说明如下|[。；]', name)
+
+
+def check_start_position(p, rules, fix, first_chars=0):
+    keys = 'left start leftChars startChars firstLine firstLineChars hanging hangingChars'.split()
+    values = {}
+    alignment = 'left'
+    for props in rules.properties(p):
+        ind = props.find(q('ind'))
+        if ind is not None:
+            values.update(ind.attrib)
+        jc = props.find(q('jc'))
+        if jc is not None:
+            alignment = jc.get(q('val'))
+    bad = alignment not in ('left','start','both','distribute') or any(values.get(q(k),'0') != (str(first_chars) if k == 'firstLineChars' else '0') for k in keys)
+    for parent in p.iter():
+        for node in list(parent):
+            if node.tag == q('tab') and parent.tag == q('r'):
+                bad = True
+                if fix: parent.remove(node)
+            if node.tag == q('t'):
+                raw = node.text or ''
+                bad |= raw != raw.lstrip()
+                if fix: node.text = raw.lstrip()
+                if raw.strip(): break
+        else:
+            continue
+        break
+    if bad and fix:
+        props = child(p,'pPr')
+        p.remove(props)
+        p.insert(0,props)
+        indent = child(props,'ind')
+        for k in keys:
+            if k in ('left','firstLine','firstLineChars') or q(k) in values:
+                indent.set(q(k),str(first_chars) if k == 'firstLineChars' else '0')
+        child(props,'jc').set(q('val'),'left')
+    return not bad
 
 
 def process(path, fix=False, destination=None):
@@ -107,7 +152,16 @@ def process(path, fix=False, destination=None):
         if not text: continue
         is_body = body_rules.is_body(p, text)
         boundary = mixed_boundary(p)
-        if first_text and boundary is None:
+        if is_salutation(text):
+            kind, font, size = '称谓', '方正仿宋简体', 32
+            if not check_start_position(p, body_rules, fix):
+                findings.append(f'第 {i} 段「{text[:16]}」：称谓应顶格，首行不缩进。')
+        elif (p in body_rules.paragraphs and re.match(r'^\d+[.．](?!\d)\s*\S', text)
+              and not any(props.find(q('numPr')) is not None for props in body_rules.properties(p))):
+            kind, font, size = '数字编号条目', '方正仿宋简体', 32
+            if not check_start_position(p, body_rules, fix, first_chars=200):
+                findings.append(f'第 {i} 段「{text[:16]}」：数字编号条目应统一首行缩进 2 个字符，清除序号前的额外空白和左缩进。')
+        elif first_text and boundary is None:
             kind, font, size = '标题', '方正小标宋简体', 44
             first_text=False
         elif re.match(r'^[一二三四五六七八九十百]+、',text):
@@ -124,19 +178,19 @@ def process(path, fix=False, destination=None):
             kind, font, size = '其他要素或待确认段落', '方正仿宋简体', 32
         first_text = False
         location=f'第 {i} 段「{text[:16]}」'
-        findings.extend(audit_runs(copy.deepcopy(p) if boundary else p, boundary, font, size, styles, location))
+        findings.extend(audit_runs(copy.deepcopy(p), boundary, font, size, styles, location))
         if kind == '标题':
             alignments=[j.get(q('val')) for props in body_rules.properties(p) if (j:=props.find(q('jc'))) is not None]
             if not alignments or alignments[-1]!='center':
                 findings.append(f'{location}：文档标题应居中。')
         if fix:
-            for run, run_font in formatted_runs(p, boundary, font):
+            for run, run_font, body in formatted_runs(p, boundary, font):
                 if not any((t.text or '').strip() for t in run.iter(q('t'))): continue
                 props=child(run,'rPr'); fonts=child(props,'rFonts')
                 for attr in ('eastAsia','ascii','hAnsi','cs'): fonts.set(q(attr),run_font)
                 for attr in ('eastAsiaTheme','asciiTheme','hAnsiTheme','cstheme','csTheme'):
                     fonts.attrib.pop(q(attr), None)
-                if boundary is not None and run_font != font:
+                if body:
                     for attr in ('b', 'bCs'):
                         child(props, attr).set(q('val'), '0')
                 child(props,'sz').set(q('val'),str(size))
